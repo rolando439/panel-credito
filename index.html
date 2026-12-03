@@ -95,12 +95,16 @@ let S = Object.assign(seed(), {filter:'all', tipIdx:0, msg:'', showCF:false, sho
   cf:{name:'',kind:'credit',limit:'',balance:'',interest:''},
   pf:{card:'affirm',name:'',kind:'cuota',amount:'',monthly:''}});
 let hasSaved=false;
-try{const d=JSON.parse(localStorage.getItem(KEY)||'null'); if(d&&d.cards&&d.items){S.cards=d.cards;S.items=d.items;S.budget=d.budget||400;hasSaved=true;}}catch(e){}
+let updatedAt=0;
+try{const d=JSON.parse(localStorage.getItem(KEY)||'null'); if(d&&d.cards&&d.items){S.cards=d.cards;S.items=d.items;S.budget=d.budget||400;updatedAt=d.updatedAt||0;hasSaved=true;}}catch(e){}
 // Datos personales: solo existen en tu PC (mis-datos.json). Nunca se publican en la web.
 function loadLocal(msg){return fetch('mis-datos.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()})
   .then(d=>{if(!d.cards||!d.items)throw 0;set({cards:d.cards,items:d.items,budget:d.budget||400,filter:'all',msg},true);return true})
   .catch(()=>false);}
-function persist(){try{localStorage.setItem(KEY,JSON.stringify({cards:S.cards,items:S.items,budget:S.budget}))}catch(e){}}
+function snapshot(){return {cards:S.cards,items:S.items,budget:S.budget,updatedAt};}
+function persist(fromDrive){ if(!fromDrive) updatedAt=Date.now();
+  try{localStorage.setItem(KEY,JSON.stringify(snapshot()))}catch(e){}
+  if(!fromDrive) Drive.queueSave(); }
 function set(p,save){Object.assign(S,p); if(save) persist(); render();}
 
 // ---------- utilidades ----------
@@ -155,6 +159,70 @@ function buildTips(m){
   return t.slice(0,7);
 }
 
+
+// ---------- Google Drive: sincronización automática ----------
+// Usa el permiso "drive.file": la app solo ve el archivo que ella misma crea.
+const DRIVE_FILE='panel-credito-datos.json';
+const CID_KEY='panel-credito-gclient';
+const DEFAULT_CLIENT_ID=''; // pega aquí tu ID de cliente OAuth si no quieres escribirlo en la app
+const Drive={
+  state:'off', detail:'Sin conectar', token:null, exp:0, fileId:null, timer:null, client:null,
+  label(){return {off:'Conectar Google Drive',busy:'Drive: sincronizando…',ok:'Drive ✓ sincronizado',err:'Drive: reconectar'}[this.state];},
+  setState(st,detail){this.state=st;this.detail=detail||'';render();},
+  clientId(){let id=DEFAULT_CLIENT_ID; try{id=id||localStorage.getItem(CID_KEY)||''}catch(e){}
+    if(!id){id=(prompt('Pega tu ID de cliente de Google (termina en .apps.googleusercontent.com):')||'').trim();
+      if(!/\.apps\.googleusercontent\.com$/.test(id)){ if(id) alert('Ese ID no parece válido.'); return ''; }
+      try{localStorage.setItem(CID_KEY,id)}catch(e){} }
+    return id;},
+  loadGis(){ if(window.google&&google.accounts&&google.accounts.oauth2) return Promise.resolve();
+    return new Promise((ok,ko)=>{const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.onload=ok;sc.onerror=()=>ko(new Error('No se pudo cargar Google'));document.head.appendChild(sc);});},
+  connect(){
+    const id=this.clientId(); if(!id) return;
+    this.setState('busy','Abriendo Google…');
+    this.loadGis().then(()=>{
+      if(!this.client||this.client._id!==id){
+        this.client=google.accounts.oauth2.initTokenClient({client_id:id,scope:'https://www.googleapis.com/auth/drive.file',
+          callback:r=>{ if(r.error){this.setState('err','Google no dio permiso: '+r.error);return;}
+            this.token=r.access_token; this.exp=Date.now()+(r.expires_in-60)*1000;
+            try{localStorage.setItem(KEY+'-drive','1')}catch(e){}
+            this.sync(); },
+          error_callback:e=>this.setState('err',e&&e.type==='popup_closed'?'Ventana cerrada':'No se pudo abrir Google')});
+        this.client._id=id;
+      }
+      let used=false; try{used=localStorage.getItem(KEY+'-drive')==='1'}catch(e){}
+      this.client.requestAccessToken({prompt:used?'':'consent'});
+    }).catch(e=>this.setState('err',e.message));
+  },
+  api(url,opt){ opt=opt||{}; opt.headers=Object.assign({Authorization:'Bearer '+this.token},opt.headers||{});
+    return fetch(url,opt).then(r=>{ if(r.status===401){this.token=null;throw new Error('Sesión de Google vencida');} if(!r.ok) throw new Error('Drive respondió '+r.status); return r; });},
+  findFile(){ const q=encodeURIComponent(`name='${DRIVE_FILE}' and trashed=false`);
+    return this.api(`https://www.googleapis.com/drive/v3/files?q=${q}&spaces=drive&fields=files(id)&orderBy=modifiedTime desc`).then(r=>r.json()).then(j=>j.files&&j.files[0]?j.files[0].id:null);},
+  upload(){ const body=JSON.stringify(snapshot(),null,2);
+    if(this.fileId) return this.api(`https://www.googleapis.com/upload/drive/v3/files/${this.fileId}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/json'},body});
+    const b='pc'+Date.now(); const meta=JSON.stringify({name:DRIVE_FILE,mimeType:'application/json'});
+    return this.api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},
+      body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`})
+      .then(r=>r.json()).then(j=>{this.fileId=j.id;});},
+  sync(){
+    this.setState('busy','Buscando tus datos en Drive…');
+    this.findFile().then(id=>{ this.fileId=id; if(!id) return this.upload().then(()=>'subido');
+      return this.api(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`).then(r=>r.json()).then(d=>{
+        const remote=(d&&d.cards&&d.items)?(d.updatedAt||1):0;
+        if(remote>updatedAt || (!S.cards.length && remote)){ updatedAt=remote;
+          Object.assign(S,{cards:d.cards,items:d.items,budget:d.budget||400,filter:'all'}); persist(true); return 'bajado'; }
+        if(updatedAt>remote) return this.upload().then(()=>'subido');
+        return 'igual';
+      });
+    }).then(how=>{ S.msg=how==='bajado'?'Datos traídos de Google Drive.':how==='subido'?'Datos guardados en Google Drive.':'Todo al día con Google Drive.';
+      this.setState('ok','Archivo '+DRIVE_FILE+' en tu Drive'); })
+      .catch(e=>this.setState('err',e.message));
+  },
+  queueSave(){ if(this.state==='off') return; clearTimeout(this.timer);
+    this.timer=setTimeout(()=>{ if(!this.token||Date.now()>this.exp){this.setState('err','Toca para volver a conectar y guardar');return;}
+      this.state='busy'; this.upload().then(()=>this.setState('ok','Guardado '+new Date().toLocaleTimeString()))
+        .catch(e=>this.setState('err',e.message)); },1500); }
+};
+
 // ---------- render ----------
 function render(){
   const m=compute();
@@ -182,6 +250,7 @@ function render(){
     <button class="btn" data-a="export">Exportar respaldo</button>
     <button class="btn" data-a="import">Importar</button>
     <button class="btn" data-a="reset">Reiniciar</button>
+    <button class="btn ${Drive.state==='ok'?'':'pri'}" data-a="drive" title="${esc(Drive.detail)}">${Drive.label()}</button>
   </div>
 </header>
 ${S.msg?`<div class="msg" role="status">${esc(S.msg)}</div>`:''}
@@ -313,6 +382,7 @@ app.addEventListener('click',e=>{
       setTimeout(()=>URL.revokeObjectURL(a.href),1000); return set({msg:'Respaldo descargado.'});
     }
     case 'import': return document.getElementById('fileIn').click();
+    case 'drive': return Drive.connect();
   }
 });
 app.addEventListener('change',e=>{
@@ -356,6 +426,7 @@ document.getElementById('fileIn').addEventListener('change',e=>{
 
 render();
 if(!hasSaved) loadLocal('Datos cargados desde tu hoja.');
+try{ if(localStorage.getItem(KEY+'-drive')==='1'){ Drive.state='err'; Drive.detail='Toca para sincronizar'; render(); } }catch(e){}
 if('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
