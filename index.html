@@ -326,7 +326,7 @@ ${S.cards.length?'':`<div class="card" style="border-color:var(--ok)"><h2>Empiez
 </section>
 
 <section class="card" style="padding:24px;gap:16px">
-  <div class="row"><h2>Compras y cargos</h2><button class="btn pri" data-a="togglePF">${S.showPF?'Cerrar':'+ Nueva compra'}</button></div>
+  <div class="row"><h2>Compras y cargos</h2><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="close" style="border-color:var(--ok);color:var(--ok)">✓ Aplicar pagos del mes</button><button class="btn pri" data-a="togglePF">${S.showPF?'Cerrar':'+ Nueva compra'}</button></div></div>
   ${S.showPF?`<form class="card" id="itemForm" style="background:transparent">
     <label>Tarjeta<select class="in" name="card">${S.cards.map(c=>`<option value="${c.id}" ${S.pf.card===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>Qué compraste<input class="in" name="name" value="${esc(S.pf.name)}" placeholder="Ej. Amazon" autocomplete="off"></label>
@@ -373,7 +373,7 @@ app.addEventListener('click',e=>{
     case 'delItem': { const it=S.items.find(x=>x.id===id); return set({items:S.items.filter(x=>x.id!==id),msg:it.name+' quitada.'},true); }
     case 'reset': if(!confirm('¿Borrar los cambios y volver a empezar?')) return;
       loadLocal('Datos restaurados desde mis-datos.json.').then(ok=>{ if(!ok){ const s=seed(); set({cards:s.cards,items:s.items,budget:s.budget,filter:'all',msg:'Panel vacío. Agrega tus tarjetas o importa un respaldo.'},true);} }); return;
-    case 'close': {
+    case 'close': { if(!S.items.some(i=>i.kind==='cuota'&&i.paid)&&!confirm('No marcaste ninguna cuota como pagada. ¿Aplicar el mes igual?')) return;
       const before=m.totalDebt;
       const items=S.items.map(i=>i.kind==='cuota'&&i.paid?{...i,balance:Math.max(+(i.balance-i.monthly).toFixed(2),0),paid:false}:{...i,paid:i.kind==='cargo'?i.paid:false});
       const cards=S.cards.map(c=>m.target&&c.id===m.target.id&&m.extra>0?{...c,base:Math.max(+(c.base-m.extra).toFixed(2),0)}:c);
