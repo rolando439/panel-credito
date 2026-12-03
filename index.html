@@ -58,6 +58,8 @@ form.card{border-color:var(--ok);display:grid;grid-template-columns:repeat(auto-
 .tr{display:grid;grid-template-columns:2fr 1.4fr 1.1fr 1fr 1fr 70px 60px;gap:12px;padding:10px 16px;align-items:center;border-top:1px solid var(--bd)}
 .th{background:#1A222C;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mu);border-top:0}
 .r{text-align:right}.c{text-align:center}
+.mob{display:none}
+@media (max-width:720px){.mob{display:inline}}
 .ck{width:24px;height:24px;accent-color:var(--ok);cursor:pointer}
 @media (max-width:720px){
   .th{display:none}
@@ -341,7 +343,7 @@ ${S.cards.length?'':`<div class="card" style="border-color:var(--ok)"><h2>Empiez
     <div class="tr th"><span>Compra</span><span>Tarjeta</span><span>Tipo</span><span class="r">Restan</span><span class="r">Al mes</span><span class="c">Pagado</span><span class="r">Quitar</span></div>
     ${rows.map(i=>`<div class="tr">
       <strong>${esc(i.name)}</strong>
-      <span><span class="dot" style="width:8px;height:8px;background:${colors[i.card]||'#6B7785'}"></span>${esc(names[i.card]||'—')} <span class="mu sm">· ${KIND[i.kind]}</span></span>
+      <span><span class="dot" style="width:8px;height:8px;background:${colors[i.card]||'#6B7785'}"></span>${esc(names[i.card]||'—')} <span class="mu sm mob">· ${KIND[i.kind]}</span></span>
       <span class="mu sm">${KIND[i.kind]}</span>
       <span class="r">${i.kind==='cargo'?'—':money(i.balance)}</span>
       <span class="r">${i.monthly>0?money(i.monthly):'—'}</span>
@@ -375,8 +377,10 @@ app.addEventListener('click',e=>{
       const before=m.totalDebt;
       const items=S.items.map(i=>i.kind==='cuota'&&i.paid?{...i,balance:Math.max(+(i.balance-i.monthly).toFixed(2),0),paid:false}:{...i,paid:i.kind==='cargo'?i.paid:false});
       const cards=S.cards.map(c=>m.target&&c.id===m.target.id&&m.extra>0?{...c,base:Math.max(+(c.base-m.extra).toFixed(2),0)}:c);
-      let after=0; cards.forEach(c=>after+=c.base); items.forEach(i=>{if(i.kind!=='cargo')after+=i.balance});
-      return set({items,cards,msg:`Mes aplicado: tu deuda bajó ${money(before-after)}. Ahora debes ${money(after)}.`},true);
+      const done=items.filter(i=>i.kind==='cuota'&&i.balance<=0);
+      const left=items.filter(i=>!(i.kind==='cuota'&&i.balance<=0));
+      let after=0; cards.forEach(c=>after+=c.base); left.forEach(i=>{if(i.kind!=='cargo')after+=i.balance});
+      return set({items:left,cards,msg:`Mes aplicado: tu deuda bajó ${money(before-after)}. Ahora debes ${money(after)}.`+(done.length?` 🎉 Liquidaste: ${done.map(i=>i.name).join(', ')}.`:'')},true);
     }
     case 'export': {
       const blob=new Blob([JSON.stringify({cards:S.cards,items:S.items,budget:S.budget},null,2)],{type:'application/json'});
