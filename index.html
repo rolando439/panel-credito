@@ -167,6 +167,7 @@ const CID_KEY='panel-credito-gclient';
 const DEFAULT_CLIENT_ID=''; // pega aquí tu ID de cliente OAuth si no quieres escribirlo en la app
 const Drive={
   state:'off', detail:'Sin conectar', token:null, exp:0, fileId:null, timer:null, client:null,
+  hasId(){try{return !!(DEFAULT_CLIENT_ID||localStorage.getItem(CID_KEY))}catch(e){return false}},
   label(){return {off:'Conectar Google Drive',busy:'Drive: sincronizando…',ok:'Drive ✓ sincronizado',err:'Drive: reconectar'}[this.state];},
   setState(st,detail){this.state=st;this.detail=detail||'';render();},
   clientId(){let id=DEFAULT_CLIENT_ID; try{id=id||localStorage.getItem(CID_KEY)||''}catch(e){}
@@ -251,6 +252,7 @@ function render(){
     <button class="btn" data-a="import">Importar</button>
     <button class="btn" data-a="reset">Reiniciar</button>
     <button class="btn ${Drive.state==='ok'?'':'pri'}" data-a="drive" title="${esc(Drive.detail)}">${Drive.label()}</button>
+    ${Drive.hasId()&&Drive.state!=='ok'?'<button class="btn" data-a="driveId">Cambiar ID de Google</button>':''}
   </div>
 </header>
 ${S.msg?`<div class="msg" role="status">${esc(S.msg)}</div>`:''}
@@ -383,6 +385,7 @@ app.addEventListener('click',e=>{
     }
     case 'import': return document.getElementById('fileIn').click();
     case 'drive': return Drive.connect();
+    case 'driveId': try{localStorage.removeItem(CID_KEY)}catch(e){} Drive.client=null; return Drive.connect();
   }
 });
 app.addEventListener('change',e=>{
